@@ -1,0 +1,22 @@
+__pycache__/
+*.pyc
+
+# Analysis output and personal data next to songs
+*.npz
+*_llm.json
+*_llm.md
+*.eindruck.json
+*.lrc
+*.srt
+*.wav
+*.mp3
+
+# Local shortcut with absolute paths
+*.lnk
+
+# Old screenshot copies (README uses docs/)
+/screenshot.png
+/screenshot_eindruck.png
+
+# Local drafts
+ISSUE_DRAFTS.md

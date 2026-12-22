@@ -1,0 +1,215 @@
+"""
+lyrics_sync.py – Hilfsfunktionen für den Lyrics-Tab (ohne GUI):
+Künstler/Titel-Erkennung, lrclib.net-Abfrage, LRC-Zeitstempel, Zeilenzuordnung.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Optional
+
+import vocals as voc
+
+LRCLIB = "https://lrclib.net"
+USER_AGENT = "Hoerbild/2.0 (https://github.com/clean09/hoerbild)"
+
+TAG_RE = re.compile(r"\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]")
+WORD_RE = re.compile(r"<(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)>")
+LEAD_TAGS_RE = re.compile(r"^\s*(?:\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]\s*)+")
+_GENERIC_DIRS = {"music", "musik", "downloads", "desktop", "audio", "songs",
+                 "mp3", "users", "documents", "dokumente", "eigene musik"}
+
+
+# --------------------------------------------------------------------------- #
+# Künstler / Titel
+# --------------------------------------------------------------------------- #
+def clean_title(s: str) -> str:
+    s = s or ""
+    s = re.sub(r"^\s*\d{1,3}\s*[-._)]*\s+(?=\S)", "", s)          # Tracknummer
+    s = re.sub(r"[\(\[]\s*(?:prod\.?|produced)\s+by\b[^\)\]]*[\)\]]", "", s, flags=re.I)
+    s = re.sub(r"\s*\b(?:prod\.?|produced)\s+by\b.*$", "", s, flags=re.I)
+    s = re.sub(r"[\(\[]\s*(?:feat|ft|featuring)\b\.?[^\)\]]*[\)\]]", "", s, flags=re.I)
+    s = re.sub(r"\s+\b(?:feat|ft|featuring)\.\s.*$", "", s, flags=re.I)
+    s = re.sub(r"\[[^\]]*\]", "", s)
+    return re.sub(r"\s{2,}", " ", s).strip(" -_.")
+
+
+def _from_tags(path: Path) -> tuple[str, str]:
+    try:
+        import mutagen  # type: ignore
+        f = mutagen.File(str(path), easy=True)
+        if f is None or not f.tags:
+            return "", ""
+        a = (f.tags.get("artist") or f.tags.get("albumartist") or [""])[0]
+        t = (f.tags.get("title") or [""])[0]
+        return str(a).strip(), str(t).strip()
+    except Exception:  # noqa: BLE001
+        return "", ""
+
+
+def guess_meta(path) -> tuple[str, str, dict]:
+    """Liefert (Künstler, Titel, info). info['tags'] = rohe Tag-Werte (Künstler, Titel)."""
+    p = Path(path)
+    ta, tt = _from_tags(p)
+    info = {"tags": (ta, tt)}
+    artist, title = "", ""
+    stem = re.sub(r"^\s*\d{1,3}\s*[-._)]*\s+(?=\S)", "", p.stem)
+    m = re.match(r"^(.+?)\s+[-–—]\s+(.+)$", stem)
+    if m:
+        artist, title = m.group(1).strip(), m.group(2).strip()
+    else:
+        title = p.stem
+        album = p.parent
+        gp = album.parent.name if album.parent != album else ""
+        if gp and gp.lower() not in _GENERIC_DIRS:
+            artist = gp
+        else:
+            am = re.match(r"^(.+?)\s+[-–—]\s+.+$", album.name)
+            artist = am.group(1).strip() if am else ""
+    if ta:
+        artist = ta
+    if tt:
+        title = tt
+    return artist.strip(), clean_title(title), info
+
+
+# --------------------------------------------------------------------------- #
+# lrclib.net
+# --------------------------------------------------------------------------- #
+def _http_json(path: str, params: dict):
+    url = f"{LRCLIB}{path}?{urllib.parse.urlencode(params)}"
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def lrclib_lookup(artist: str, title: str, duration: Optional[float] = None):
+    """Gibt (lrc_text, info) zurück oder None (kein Treffer mit syncedLyrics).
+    Netzwerkfehler (URLError, TimeoutError, …) werden weitergereicht."""
+    base = {"artist_name": artist, "track_name": title}
+    params = dict(base)
+    if duration and duration > 0:
+        params["duration"] = int(round(duration))
+    try:
+        d = _http_json("/api/get", params)
+        if isinstance(d, dict) and (d.get("syncedLyrics") or "").strip():
+            return d["syncedLyrics"], _info(d)
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise
+    res = _http_json("/api/search", base)
+    cands = [r for r in (res or []) if isinstance(r, dict)
+             and (r.get("syncedLyrics") or "").strip()]
+    if not cands:
+        return None
+    if duration and duration > 0:
+        def key(r):
+            d = r.get("duration")
+            diff = abs(float(d) - duration) if isinstance(d, (int, float)) else 1e9
+            return (diff > 8, diff)
+        cands.sort(key=key)
+    best = cands[0]
+    return best["syncedLyrics"], _info(best)
+
+
+def _info(d: dict) -> dict:
+    return {"artist": d.get("artistName"), "title": d.get("trackName"),
+            "duration": d.get("duration")}
+
+
+# --------------------------------------------------------------------------- #
+# LRC-Zeitstempel im Text
+# --------------------------------------------------------------------------- #
+def fmt_tag(t: float, bracket="[]") -> str:
+    cs = max(0, int(round(t * 100)))
+    return f"{bracket[0]}{cs // 6000:02d}:{(cs % 6000) / 100:05.2f}{bracket[1]}"
+
+
+def set_anchor_in_line(line: str, t: float) -> Optional[str]:
+    """Ersetzt führende Zeitstempel durch [mm:ss.xx]; None bei leerer/Abschnitts-/Meta-Zeile."""
+    s = line.strip()
+    if not s or voc._LRC_META.match(s):
+        return None
+    body = LEAD_TAGS_RE.sub("", s).strip()
+    if not body or voc._SECTION.match(body):
+        return None
+    return fmt_tag(t) + body
+
+
+def _shift(m, delta, br):
+    t = max(0.0, voc._sek(m.group(1), m.group(2)) + delta)
+    return fmt_tag(t, br)
+
+
+def shift_line(line: str, delta: float) -> str:
+    line = TAG_RE.sub(lambda m: _shift(m, delta, "[]"), line)
+    return WORD_RE.sub(lambda m: _shift(m, delta, "<>"), line)
+
+
+# --------------------------------------------------------------------------- #
+# Zeitachse aus dem Textfeld
+# --------------------------------------------------------------------------- #
+def build_timeline(text: str):
+    """(Lyrics, [ {t, e, text, row} ]) – row = 1-basierte Zeile im Textfeld.
+    Leere Liste, wenn der Text keine Zeitstempel enthält."""
+    ly = voc.parse_lyrics(text)
+    if ly.format not in ("lrc", "srt", "text_mit_zeiten"):
+        return ly, []
+    rows = text.replace("\r\n", "\n").split("\n")
+    zl = ly.zeilen
+    out: list[dict] = []
+    if ly.format == "lrc":
+        used: set[int] = set()
+        pending = []
+        for r, line in enumerate(rows, 1):
+            s = line.strip()
+            if not s or voc._LRC_META.match(s):
+                continue
+            tags = list(TAG_RE.finditer(s))
+            if not tags and voc._SECTION.match(s):
+                continue
+            content = s[tags[-1].end():].strip() if tags else s
+            content = WORD_RE.sub("", content).strip()
+            if not content or voc._SECTION.match(content):
+                continue
+            t0 = voc._sek(tags[0].group(1), tags[0].group(2)) if tags else None
+            pending.append((r, content, t0))
+        for r, content, t0 in pending:            # 1. Zeilen mit Zeitstempel
+            if t0 is None:
+                continue
+            c = [i for i, z in enumerate(zl) if i not in used and z.text == content]
+            if c:
+                i = min(c, key=lambda i: abs((zl[i].start or 0) - t0))
+                used.add(i)
+                out.append({"t": zl[i].start, "e": zl[i].ende or zl[i].start,
+                            "text": content, "row": r})
+        for r, content, t0 in pending:            # 2. Zeilen ohne Zeitstempel
+            if t0 is not None:
+                continue
+            c = [i for i, z in enumerate(zl) if i not in used and z.text == content
+                 and z.zeit_geschaetzt]
+            if c:
+                i = c[0]
+                used.add(i)
+                out.append({"t": zl[i].start, "e": zl[i].ende or zl[i].start,
+                            "text": content, "row": r})
+    else:
+        pos = 1
+        for z in sorted(zl, key=lambda z: z.start or 0):
+            head = z.text.split(" / ")[0].strip()[:24].casefold()
+            if not head:
+                continue
+            for r in range(pos, len(rows) + 1):
+                if head in rows[r - 1].casefold():
+                    out.append({"t": z.start, "e": z.ende or z.start,
+                                "text": z.text, "row": r})
+                    pos = r + 1
+                    break
+    out = [d for d in out if d["t"] is not None]
+    out.sort(key=lambda d: d["t"])
+    return ly, out
