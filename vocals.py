@@ -30,6 +30,7 @@ Alle Schwellen stehen in lesbaren Tabellen (`_stufe`) bzw. if/else-Ketten.
 
 from __future__ import annotations
 
+import codecs
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -114,7 +115,12 @@ def _sek(mm: str, ss: str) -> float:
 
 def _lies_datei(pfad: Path) -> str:
     roh = Path(pfad).read_bytes()
-    for enc in ("utf-8-sig", "utf-16", "cp1252", "latin-1"):
+    kodierungen = ["utf-8-sig", "cp1252", "latin-1"]
+    # UTF-16 nimmt fast jede Bytefolge gerader Länge an. Für UTF-16 sprechen nur ein BOM
+    # oder Nullbytes, die in Text mit einem Byte pro Zeichen nicht vorkommen.
+    if roh.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) or b"\x00" in roh:
+        kodierungen.insert(0, "utf-16")
+    for enc in kodierungen:
         try:
             text = roh.decode(enc)
             if enc == "utf-16" and "\x00" in text:
