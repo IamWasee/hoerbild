@@ -405,14 +405,31 @@ _POSITIV = {"liebe": 1.0, "freude": 1.0, "staerke": 0.6}
 _NEGATIV = {"aggression": 0.8, "trauer": 1.0, "zweifel": 0.4}
 _ERREGEND = {"aggression": 1.0, "freude": 0.7, "staerke": 0.6, "provokation": 0.6}
 
+# Englische Einträge im WORTSCHATZ, die im Deutschen etwas ganz anderes heißen.
+_NUR_ENGLISCH = {"war", "die", "hell"}
+# Häufige Wörter, die es nur in einer der beiden Sprachen gibt (also nicht "in", "so", "was", "will").
+_DEUTSCHE_WOERTER = set(
+    "ich du er sie es wir ihr mich mir dich dir uns mein meine dein deine und oder aber nicht kein keine "
+    "der das den dem des ein eine einen einem einer ist sind bin bist hab habe hast wird wenn wie wo "
+    "auf aus bei mit von vom zu zum zur im für nach über noch nur auch schon hier heute".split())
+_ENGLISCHE_WOERTER = set(
+    "i i'm you he she it we they me my your his her our and or but not the a an is are were be been "
+    "have has if when how where on out at with of to from for this that there here just don't can't".split())
+
 
 def _normalisiere(s: str) -> str:
     return unicodedata.normalize("NFC", s.lower())
 
 
+def _ist_deutsch(tokens: list[str]) -> bool:
+    return sum(w in _DEUTSCHE_WOERTER for w in tokens) > sum(w in _ENGLISCHE_WOERTER for w in tokens)
+
+
 def _treffer(text: str) -> dict:
     t = _normalisiere(text)
     tokens = re.findall(r"[a-zäöüß']+", t)
+    if _ist_deutsch(tokens):
+        tokens = [w for w in tokens if w not in _NUR_ENGLISCH]
     zaehl = {k: 0 for k in WORTSCHATZ}
     for kat, liste in WORTSCHATZ.items():
         for e in liste:
