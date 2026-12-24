@@ -33,7 +33,8 @@ class CleanTitleTests(unittest.TestCase):
     def test_removes_track_numbers(self):
         # A separator or a leading zero marks a track number.
         for title in ("01 - Song", "01. Song", "01 Song", "001 Song", "1. Song",
-                      "7 - Song", "12) Song", "12_ Song", "101 - Song"):
+                      "7 - Song", "12) Song", "12_ Song", "101 - Song",
+                      "01 – Song", "12 – Song", "12 — Song"):
             with self.subTest(title=title):
                 self.assertEqual(clean_title(title), "Song")
 
@@ -54,11 +55,16 @@ class GuessMetaTests(unittest.TestCase):
             ("03 - Nena - 99 Luftballons.mp3", ("Nena", "99 Luftballons")),
             ("03 Nena - 99 Luftballons.mp3", ("Nena", "99 Luftballons")),
             ("3. Nena - 99 Luftballons.mp3", ("Nena", "99 Luftballons")),
+            ("12 – Nena – 99 Luftballons.mp3", ("Nena", "99 Luftballons")),
+            ("12 — Nena — 99 Luftballons.mp3", ("Nena", "99 Luftballons")),
             ("50 Cent - In da Club.mp3", ("50 Cent", "In da Club")),
         ]
         for name, expected in cases:
             with self.subTest(name=name):
                 self.assertEqual(guess_meta(name)[:2], expected)
+
+    def test_track_number_before_a_long_dash_is_not_the_artist(self):
+        self.assertEqual(guess_meta("Nena/Album/12 – Song.mp3")[:2], ("Nena", "Song"))
 
 
 if __name__ == "__main__":

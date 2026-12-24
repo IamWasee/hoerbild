@@ -23,7 +23,7 @@ WORD_RE = re.compile(r"<(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)>")
 LEAD_TAGS_RE = re.compile(r"^\s*(?:\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]\s*)+")
 # "01 - Song", "1. Song" und "01 Song", aber nicht "99 Luftballons": eine Zahl ohne
 # Trennzeichen und ohne führende Null kann zum Titel oder Künstler gehören.
-TRACK_NO_RE = re.compile(r"^\s*(?:\d{1,3}\s*[-._)]+|0\d{1,2})\s+(?=\S)")
+TRACK_NO_RE = re.compile(r"^\s*(?:\d{1,3}\s*[-–—._)]+|0\d{1,2})\s+(?=\S)")
 _GENERIC_DIRS = {"music", "musik", "downloads", "desktop", "audio", "songs",
                  "mp3", "users", "documents", "dokumente", "eigene musik"}
 
