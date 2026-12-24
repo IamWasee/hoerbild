@@ -65,6 +65,15 @@ class LyricsEncodingTests(unittest.TestCase):
     def test_utf16_without_bom(self):
         self.assert_lrc(LRC.encode("utf-16-le"))
 
+    def test_utf16_without_bom_in_a_script_with_few_nul_bytes(self):
+        text = "夜の歌を静かに歌う小さな鳥たち"
+        self.assert_lrc(f"[00:01.00]{text}\n".encode("utf-16-le"), [text])
+
+    def test_stray_nul_byte_in_utf8(self):
+        raw = b"[00:01.00]sch\xc3\xb6n\x00\n"
+        self.assertEqual(len(raw) % 2, 0)
+        self.assert_lrc(raw, ["schön\x00"])
+
 
 if __name__ == "__main__":
     unittest.main()
