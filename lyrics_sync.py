@@ -73,7 +73,7 @@ def guess_meta(path) -> tuple[str, str, dict]:
         title = p.stem
         album = p.parent
         gp = album.parent.name if album.parent != album else ""
-        if gp and gp.lower() not in _GENERIC_DIRS:
+        if (album.name.lower() not in _GENERIC_DIRS and gp and gp.lower() not in _GENERIC_DIRS   ):
             artist = gp
         else:
             am = re.match(r"^(.+?)\s+[-–—]\s+.+$", album.name)
